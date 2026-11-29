@@ -54,28 +54,31 @@ Future<void> main() async {
   // 不使用 Android Photo Picker：它会为携带位置信息的照片生成脱敏副本，
   // 可能把小米 Motion Photo 的内嵌视频一并丢掉。传统系统选择器返回原始文件。
   await lockAppPortrait();
-  // 配置崩溃回滚与首帧校验，必须早于 runApp；iOS 上为空实现。
-  await PatchService.init();
-  await ServerConfig.init();
-  await AppThemeController.init();
-  await AppAccentController.init();
-  // 自定义页面背景：只读回文件路径，文件丢了内部会清 key 回退渐变。
-  await PageBackdropController.init();
-  // 朋友圈九宫格 / 大屏：默认九宫格，读回用户上次的选择。
-  await FeedViewSettings.init();
   ApiClient.install();
-  // 读回上次没传完的队列：登录态确认后自动续传。
-  await UploadManager.instance.restore();
 
-  // 液态玻璃：预编译 5 个 fragment shader，必须早于首帧。老设备上 shader 编译
-  // 失败时整体退回普通 UI —— 玻璃控件一个都不渲染，而不是画出一片空白。
+  // 这些初始化互不依赖（都是「读 prefs / 读本地文件 / 装 shader」），
+  // 以前一条条 await，冷启动白白多等一截；并行跑，先到的先完成。
   var glassReady = false;
-  try {
-    await LiquidGlassWidgets.initialize();
-    glassReady = true;
-  } catch (e, stack) {
-    debugPrint('LiquidGlassWidgets.initialize failed, 回退普通 UI: $e\n$stack');
-  }
+  await Future.wait<void>([
+    // 配置崩溃回滚与首帧校验，必须早于 runApp；iOS 上为空实现。
+    PatchService.init(),
+    ServerConfig.init(),
+    AppThemeController.init(),
+    AppAccentController.init(),
+    // 自定义页面背景：只读回文件路径，文件丢了内部会清 key 回退渐变。
+    PageBackdropController.init(),
+    // 朋友圈九宫格 / 大屏：默认九宫格，读回用户上次的选择。
+    FeedViewSettings.init(),
+    // 读回上次没传完的队列：登录态确认后自动续传。
+    UploadManager.instance.restore(),
+    // 液态玻璃：预编译 5 个 fragment shader，必须早于首帧。老设备上 shader
+    // 编译失败时整体退回普通 UI —— 玻璃控件一个都不渲染，而不是画出一片空白。
+    LiquidGlassWidgets.initialize().then((_) {
+      glassReady = true;
+    }).catchError((Object e, StackTrace stack) {
+      debugPrint('LiquidGlassWidgets.initialize failed, 回退普通 UI: $e\n$stack');
+    }),
+  ]);
   runApp(
     glassReady
         // 档位是**静态**的（appGlassRoot → appGlassStaticQuality）：只有平台

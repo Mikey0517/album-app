@@ -12,6 +12,16 @@ const int _probeBytes = 256 * 1024;
 final Map<String, Future<MotionPhotoInfo?>> _infoCache = {};
 final Map<String, Future<String?>> _extractedCache = {};
 
+/// 两个缓存都按「查看过的动图」增长：长时间刷相册会一直堆下去。
+/// 留最近 [kMaxMotionCacheEntries] 条就够（再老的重新探测一次很便宜）。
+const int kMaxMotionCacheEntries = 64;
+
+void _trimCache<T>(Map<String, T> cache) {
+  while (cache.length > kMaxMotionCacheEntries) {
+    cache.remove(cache.keys.first);
+  }
+}
+
 class MotionPhotoInfo {
   final int videoLength;
   final int padding;
@@ -46,7 +56,9 @@ Future<bool> isMotionPhotoFile(String path) async {
 }
 
 Future<MotionPhotoInfo?> motionPhotoInfoUrl(String url) {
-  return _infoCache.putIfAbsent(url, () => _probeUrl(url));
+  final future = _infoCache.putIfAbsent(url, () => _probeUrl(url));
+  _trimCache(_infoCache);
+  return future;
 }
 
 Future<bool> isMotionPhotoUrl(String url) async {
@@ -57,13 +69,19 @@ Future<bool> isMotionPhotoUrl(String url) async {
 Future<String?> extractMotionVideoFile(String path, MotionPhotoInfo info) {
   final key =
       'file:$path:${info.totalSize}:${info.videoLength}:${info.padding}';
-  return _extractedCache.putIfAbsent(key, () => _extractLocal(path, info, key));
+  final future =
+      _extractedCache.putIfAbsent(key, () => _extractLocal(path, info, key));
+  _trimCache(_extractedCache);
+  return future;
 }
 
 /// 远程 Motion Photo 只拉取文件尾部视频，不下载整张原图。
 Future<String?> extractMotionVideoUrl(String url, MotionPhotoInfo info) {
   final key = 'url:$url:${info.totalSize}:${info.videoLength}:${info.padding}';
-  return _extractedCache.putIfAbsent(key, () => _extractRemote(url, info, key));
+  final future =
+      _extractedCache.putIfAbsent(key, () => _extractRemote(url, info, key));
+  _trimCache(_extractedCache);
+  return future;
 }
 
 Future<MotionPhotoInfo?> _probeUrl(String url) async {

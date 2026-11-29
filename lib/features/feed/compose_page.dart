@@ -16,6 +16,7 @@ import '../../core/ai_media_targets.dart';
 import '../../core/api_client.dart';
 import '../../core/image_encoder.dart';
 import '../../core/responsive.dart';
+import '../../widgets/safe_local_image.dart';
 import '../../core/design/colors.dart';
 import '../../core/design/radius.dart';
 import '../../core/design/shadow.dart';
@@ -127,8 +128,8 @@ class _ComposePageState extends State<ComposePage> {
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: Text(_isEditing ? '放弃编辑？' : '放弃发布？',
-              style: AppText.titleMedium),
+          title:
+              Text(_isEditing ? '放弃编辑？' : '放弃发布？', style: AppText.titleMedium),
           content: Text(
             _isEditing ? '已改动的文案和媒体将不会保存。' : '已填写的内容和选择的媒体将不会保留。',
             style: AppText.bodySmall,
@@ -909,11 +910,11 @@ class _DragMediaFeedback extends StatelessWidget {
             children: [
               Container(color: AppColors.mediaPlaceholder),
               if (media.type == 'image')
-                Image.file(
-                  File(media.path),
+                SafeLocalImage(
+                  path: media.path,
                   fit: BoxFit.cover,
                   cacheWidth: 240,
-                  errorBuilder: (context, error, stackTrace) => Center(
+                  placeholder: Center(
                     child: Icon(Icons.broken_image_outlined,
                         color: AppColors.textTertiary),
                   ),
@@ -1179,11 +1180,11 @@ class _MediaPreviewTile extends StatelessWidget {
           children: [
             Container(color: AppColors.mediaPlaceholder),
             if (media.type == 'image')
-              Image.file(
-                File(media.path),
+              SafeLocalImage(
+                path: media.path,
                 fit: BoxFit.cover,
                 cacheWidth: 400,
-                errorBuilder: (context, error, stackTrace) => Center(
+                placeholder: Center(
                   child: Icon(
                     Icons.broken_image_outlined,
                     color: AppColors.textTertiary,

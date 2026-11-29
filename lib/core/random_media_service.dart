@@ -42,7 +42,8 @@ class RandomMediaService {
     final loadDetail = albumDetail ?? AlbumApi.detail;
     final loadFeed = feed ?? (() => GalleryApi.feed());
     final limit = maxAttempts ?? attempts;
-    final List<({int weight, Future<List<Media>> Function() load})> sources = [];
+    final List<({int weight, Future<List<Media>> Function() load})> sources =
+        [];
 
     try {
       final albums = await loadAlbums();

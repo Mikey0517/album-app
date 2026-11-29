@@ -100,38 +100,43 @@ class HiddenImportManager extends ChangeNotifier {
     final batch = <HiddenImportItem>[];
     try {
       String? targetDir;
-      for (final item in List<HiddenImportItem>.of(items)) {
-        if (item.done || item.failed) continue;
-        batch.add(item);
-        try {
-          targetDir ??= (await HiddenSpaceStore.directory()).path;
-          // 0.05 表示「这一条已经开始」，列表里能看到它从等待变成上传中。
-          item.progress = 0.05;
+      // 队列可能在上一次 drain 还没结束时又加了新文件（用户连续点导入）：
+      // 每次从头扫一遍，直到没有待处理的条目，不能只处理开始时的快照。
+      while (items.any((item) => !item.done && !item.failed)) {
+        final pending =
+            items.where((item) => !item.done && !item.failed).toList();
+        for (final item in pending) {
+          batch.add(item);
+          try {
+            targetDir ??= (await HiddenSpaceStore.directory()).path;
+            // 0.05 表示「这一条已经开始」，列表里能看到它从等待变成上传中。
+            item.progress = 0.05;
+            notifyListeners();
+            final copied =
+                await copyHiddenSource(item.source, targetDir: targetDir);
+            // HEIC/HEIF/AVIF 先转 JPEG 预览：直接 Image.file 会让引擎 abort。
+            final preview = item.source.mime.startsWith('image/')
+                ? await LocalImagePreview.resolve(copied.path)
+                : null;
+            await HiddenSpaceStore.addImported(
+              path: copied.path,
+              name: item.source.name,
+              mime: item.source.mime,
+              size: copied.size,
+              previewPath:
+                  preview != null && preview != copied.path ? preview : null,
+            );
+            item.path = copied.path;
+            item.progress = 1;
+            item.done = true;
+            _added += 1;
+          } catch (e) {
+            item.progress = 1;
+            item.failed = true;
+            item.error = '$e';
+          }
           notifyListeners();
-          final copied =
-              await copyHiddenSource(item.source, targetDir: targetDir);
-          // HEIC/HEIF/AVIF 先转 JPEG 预览：直接 Image.file 会让引擎 abort。
-          final preview = item.source.mime.startsWith('image/')
-              ? await LocalImagePreview.resolve(copied.path)
-              : null;
-          await HiddenSpaceStore.addImported(
-            path: copied.path,
-            name: item.source.name,
-            mime: item.source.mime,
-            size: copied.size,
-            previewPath:
-                preview != null && preview != copied.path ? preview : null,
-          );
-          item.path = copied.path;
-          item.progress = 1;
-          item.done = true;
-          _added += 1;
-        } catch (e) {
-          item.progress = 1;
-          item.failed = true;
-          item.error = '$e';
         }
-        notifyListeners();
       }
     } finally {
       _running = false;

@@ -69,7 +69,10 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   ViewerOrientation _orientation = ViewerOrientation.portrait;
   double _dragOffset = 0;
   bool _downloading = false;
-  double? _downloadProgress;
+
+  /// 保存进度只更新这一条：以前每来一次进度就 setState 整个浏览页
+  /// （PageView + 图片 + 控制条全重建），保存时明显掉帧。
+  final ValueNotifier<double?> _downloadProgress = ValueNotifier<double?>(null);
 
   /// 视频播放时是否已经切到沉浸式（状态栏藏起来）。
   bool _immersive = false;
@@ -114,6 +117,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     _hideTimer?.cancel();
     _pageController.dispose();
     _setImmersive(false);
+    _downloadProgress.dispose();
     unawaited(lockAppPortrait());
     super.dispose();
   }
@@ -245,15 +249,14 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   Future<void> _downloadCurrent() async {
     if (_downloading) return;
     final media = _current;
-    setState(() {
-      _downloading = true;
-      _downloadProgress = null;
-    });
+    setState(() => _downloading = true);
+    _downloadProgress.value = null;
     try {
       await MediaDownloadService.save(
         media,
         onProgress: (value) {
-          if (mounted) setState(() => _downloadProgress = value);
+          // 页面可能在下载途中被关掉：notifier 已经 dispose，不能再写。
+          if (mounted) _downloadProgress.value = value;
         },
       );
       if (!mounted) return;
@@ -271,10 +274,8 @@ class _MediaViewerPageState extends State<MediaViewerPage>
       );
     } finally {
       if (mounted) {
-        setState(() {
-          _downloading = false;
-          _downloadProgress = null;
-        });
+        setState(() => _downloading = false);
+        _downloadProgress.value = null;
       }
     }
   }
@@ -332,8 +333,9 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                         // 播放按钮跟着控制层一起显隐；底部有缩略图条时浮到它上面
                         // （那条 52 高、贴底 12，见 viewer_thumbnail_strip.dart）。
                         uiVisible: _uiVisible,
-                        bottomClearance:
-                            widget.items.length > 1 ? thumbnailStripHeight + 4 : 0,
+                        bottomClearance: widget.items.length > 1
+                            ? thumbnailStripHeight + 4
+                            : 0,
                         onPlayingChanged: _onPlayingChanged,
                         onZoomChanged: (zoomed) {
                           if (mounted && zoomed != _zoomed) {
@@ -433,20 +435,24 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                     right: 0,
                     bottom: 34 + MediaQuery.paddingOf(context).bottom,
                     child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.62),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          _downloadProgress == null
-                              ? '正在保存…'
-                              : '正在保存 ${(_downloadProgress! * 100).round()}%',
-                          style: AppText.caption.copyWith(color: Colors.white),
+                      child: ValueListenableBuilder<double?>(
+                        valueListenable: _downloadProgress,
+                        builder: (context, progress, _) => Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.62),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            progress == null
+                                ? '正在保存…'
+                                : '正在保存 ${(progress * 100).round()}%',
+                            style:
+                                AppText.caption.copyWith(color: Colors.white),
+                          ),
                         ),
                       ),
                     ),

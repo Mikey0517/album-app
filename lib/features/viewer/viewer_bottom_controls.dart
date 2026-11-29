@@ -43,8 +43,7 @@ double viewerControlsRowTop({
   return bottomInset +
       (landscape
           ? viewerControlsPaddingLandscape + viewerControlsHeightLandscape
-          : viewerControlsBottomPaddingPortrait +
-              viewerControlsHeightPortrait);
+          : viewerControlsBottomPaddingPortrait + viewerControlsHeightPortrait);
 }
 
 /// 缩略图条 `Positioned.bottom` 的取值。
@@ -55,9 +54,8 @@ double viewerThumbnailStripBottom({
   required bool landscape,
   required double bottomInset,
 }) {
-  final gap = landscape
-      ? viewerThumbnailGapLandscape
-      : viewerThumbnailGapPortrait;
+  final gap =
+      landscape ? viewerThumbnailGapLandscape : viewerThumbnailGapPortrait;
   return viewerControlsRowTop(landscape: landscape, bottomInset: bottomInset) +
       gap -
       thumbnailStripVerticalPadding;
@@ -233,12 +231,11 @@ class ViewerVideoControlsLayout extends StatelessWidget {
                     inactiveTrackColor: Colors.white30,
                     thumbColor: Colors.white,
                   ),
-                  child: Slider(
+                  child: _SeekSlider(
                     value: progress,
                     max: max,
-                    onChanged: (v) =>
-                        onSeek(Duration(milliseconds: v.round())),
-                    onChangeStart: (_) => onSeekStart?.call(),
+                    onSeek: onSeek,
+                    onSeekStart: onSeekStart,
                   ),
                 ),
               ),
@@ -347,6 +344,48 @@ class _SpeedButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 进度条：拖动时只更新自己的预览值，**松手才 seek**。
+///
+/// 之前 onChanged 里直接 seek，拖一次会连着发几十个 seekTo 给解码器，拖动
+/// 越顺滑、丢帧越明显；现在拖动期间画面不动、进度条跟手，松手跳一次。
+class _SeekSlider extends StatefulWidget {
+  final double value;
+  final double max;
+  final ValueChanged<Duration> onSeek;
+  final VoidCallback? onSeekStart;
+
+  const _SeekSlider({
+    required this.value,
+    required this.max,
+    required this.onSeek,
+    this.onSeekStart,
+  });
+
+  @override
+  State<_SeekSlider> createState() => _SeekSliderState();
+}
+
+class _SeekSliderState extends State<_SeekSlider> {
+  double? _dragValue;
+
+  void _onEnd(double value) {
+    setState(() => _dragValue = null);
+    widget.onSeek(Duration(milliseconds: value.round()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = (_dragValue ?? widget.value).clamp(0.0, widget.max);
+    return Slider(
+      value: value,
+      max: widget.max,
+      onChanged: (v) => setState(() => _dragValue = v),
+      onChangeStart: (_) => widget.onSeekStart?.call(),
+      onChangeEnd: _onEnd,
     );
   }
 }

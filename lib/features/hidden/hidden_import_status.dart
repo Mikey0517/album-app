@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../../core/design/colors.dart';
@@ -7,6 +5,7 @@ import '../../core/design/radius.dart';
 import '../../core/design/text_styles.dart';
 import '../../core/formatters.dart';
 import '../../core/hidden_space/hidden_import_manager.dart';
+import '../../widgets/safe_local_image.dart';
 
 /// 隐藏空间里的「上传中 x/y」状态条：和相册上传那颗胶囊同一套配色/尺寸/文案。
 ///
@@ -219,10 +218,11 @@ class _ItemTile extends StatelessWidget {
               width: 44,
               height: 44,
               child: path != null && item.isImage
-                  ? Image.file(
-                      File(path),
+                  ? SafeLocalImage(
+                      path: path,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => _icon(item),
+                      cacheWidth: 120,
+                      placeholder: _icon(item),
                     )
                   : _icon(item),
             ),

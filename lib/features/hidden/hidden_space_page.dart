@@ -91,6 +91,9 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
   /// 已经刷进网格的导入条数：导入队列每完成一条就刷新一次列表。
   int _importedSeen = 0;
 
+  /// 刷新防抖：一批文件陆续完成时，别每完成一条就把索引/目录重读一遍。
+  Timer? _reloadTimer;
+
   @override
   void initState() {
     super.initState();
@@ -102,6 +105,7 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
   @override
   void dispose() {
     HiddenSpacePage.isOpen = false;
+    _reloadTimer?.cancel();
     HiddenImportManager.instance.removeListener(_onImportChanged);
     super.dispose();
   }
@@ -112,7 +116,10 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
     final manager = HiddenImportManager.instance;
     if (manager.addedCount == _importedSeen) return;
     _importedSeen = manager.addedCount;
-    unawaited(_loadFiles());
+    _reloadTimer?.cancel();
+    _reloadTimer = Timer(const Duration(milliseconds: 200), () {
+      if (mounted) unawaited(_loadFiles());
+    });
   }
 
   Future<void> _init() async {
@@ -231,7 +238,8 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
 
   /// 串行排队生成预览：一张解完再解下一张。
   Future<void> _enqueuePreview(HiddenFile file) {
-    _previewQueue = _previewQueue.then((_) => _ensurePreview(file)).catchError((_) {});
+    _previewQueue =
+        _previewQueue.then((_) => _ensurePreview(file)).catchError((_) {});
     return _previewQueue;
   }
 
@@ -239,7 +247,7 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
   Future<void> _ensurePreview(HiddenFile file) async {
     if (_probing.contains(file.path)) return;
     final existing = file.previewPath;
-    if (existing != null && File(existing).existsSync()) return;
+    if (existing != null && await File(existing).exists()) return;
     _probing.add(file.path);
     try {
       final preview = await LocalImagePreview.resolve(file.path);
@@ -319,9 +327,10 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
   ({List<Media> items, Map<String, int> indexById}) _openableMedia() {
     final items = <Media>[];
     final indexById = <String, int>{};
-    for (final file in _files) {
+    for (var i = 0; i < _files.length; i++) {
+      final file = _files[i];
       if (!file.canOpen) continue;
-      final media = _mediaForFile(file);
+      final media = _mediaForFile(file, i);
       if (media == null) continue;
       indexById[file.id] = items.length;
       items.add(media);
@@ -372,7 +381,8 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
 
   bool get _selecting => _selected.isNotEmpty;
 
-  void _onTapFile(HiddenFile file, List<Media> openable, Map<String, int> indexById) {
+  void _onTapFile(
+      HiddenFile file, List<Media> openable, Map<String, int> indexById) {
     if (_selecting) {
       _toggleSelected(file);
       return;
@@ -407,10 +417,8 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.bgSurface,
-        title: Text('删除选中的 ${targets.length} 个文件？',
-            style: AppText.titleMedium),
-        content: const Text('文件会从隐藏空间里移除，删除后无法恢复。',
-            style: AppText.bodySmall),
+        title: Text('删除选中的 ${targets.length} 个文件？', style: AppText.titleMedium),
+        content: const Text('文件会从隐藏空间里移除，删除后无法恢复。', style: AppText.bodySmall),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -445,9 +453,10 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
   /// 把选中的图片/视频存进系统相册（写的是原文件，不是预览图）。
   Future<void> _downloadSelected() async {
     if (_selectionBusy) return;
-    final targets = [
-      for (final file in _files)
-        if (_selected.contains(file.id) && file.canOpen) file,
+    final targets = <({int index, HiddenFile file})>[
+      for (var i = 0; i < _files.length; i++)
+        if (_selected.contains(_files[i].id) && _files[i].canOpen)
+          (index: i, file: _files[i]),
     ];
     if (targets.isEmpty) {
       _snack('选中的文件暂时不能保存到相册');
@@ -456,8 +465,8 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
     setState(() => _selectionBusy = true);
     var saved = 0;
     var failed = 0;
-    for (final file in targets) {
-      final media = _mediaForFile(file);
+    for (final target in targets) {
+      final media = _mediaForFile(target.file, target.index);
       if (media == null) {
         failed++;
         continue;
@@ -475,9 +484,7 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
       if (failed == 0) _selected.clear();
     });
     _snack(
-      failed == 0
-          ? '已保存 $saved 项到系统相册'
-          : '已保存 $saved 项，$failed 项失败',
+      failed == 0 ? '已保存 $saved 项到系统相册' : '已保存 $saved 项，$failed 项失败',
     );
   }
 
@@ -782,8 +789,7 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
         }
         final selected = _selected.contains(file.id);
         return GestureDetector(
-          onTap: () =>
-              _onTapFile(file, openable.items, openable.indexById),
+          onTap: () => _onTapFile(file, openable.items, openable.indexById),
           onLongPress: () => _onLongPressFile(file),
           child: Stack(
             fit: StackFit.expand,
@@ -805,10 +811,12 @@ class _HiddenSpacePageState extends State<HiddenSpacePage> {
   }
 
   /// 把一条本地文件转成 [Media]：全屏浏览和保存到相册都用它。
-  Media? _mediaForFile(HiddenFile file) {
+  /// [index] 是它在 [_files] 里的位置（就是 Media.id）：之前用
+  /// `_files.indexOf(file)`，每次 build 都是 O(n²)，隐藏空间文件一多就卡。
+  Media? _mediaForFile(HiddenFile file, int index) {
     if (!file.canOpen) return null;
     return Media(
-      id: _files.indexOf(file),
+      id: index,
       type: file.isVideo ? 'video' : 'image',
       thumbUrl: null,
       url: '',

@@ -68,7 +68,6 @@ bool shouldShowVideoBuffering(
 
 class _VideoViewState extends State<VideoView> {
   VideoPlayerController? _controller;
-  Timer? _ticker;
   Timer? _bufferingSuppressTimer;
   bool _loading = true;
   bool _error = false;
@@ -76,6 +75,9 @@ class _VideoViewState extends State<VideoView> {
   bool _playing = false;
   bool _buffering = false;
   bool _suppressBuffering = false;
+
+  /// 初始化中：active 来回切时避免同时创建两个播放器。
+  bool _initializing = false;
 
   /// 倍速，默认 1.0。
   double _speed = 1;
@@ -86,13 +88,14 @@ class _VideoViewState extends State<VideoView> {
   @override
   void initState() {
     super.initState();
-    _initialize();
-    _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (mounted && _controller != null) setState(() {});
-    });
+    // 只初始化当前页：PageView 会把相邻页也 build 出来，之前每个相邻视频都
+    // 立刻拉一个解码器/网络请求，视频多的相册滑一屏就起一堆。
+    if (widget.active) _initialize();
   }
 
   Future<void> _initialize() async {
+    if (_initializing || _controller != null) return;
+    _initializing = true;
     try {
       final uri = Uri.parse(fullUrl(widget.media.url));
       final localPath = widget.media.localPath;
@@ -128,6 +131,8 @@ class _VideoViewState extends State<VideoView> {
         });
       }
       _notifyPlaying(false);
+    } finally {
+      _initializing = false;
     }
   }
 
@@ -250,6 +255,11 @@ class _VideoViewState extends State<VideoView> {
   void didUpdateWidget(covariant VideoView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.active == widget.active) return;
+    if (widget.active && _controller == null && !_error) {
+      // 划到这一页才创建播放器。
+      _initialize();
+      return;
+    }
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
     if (!widget.active) {
@@ -263,7 +273,6 @@ class _VideoViewState extends State<VideoView> {
 
   @override
   void dispose() {
-    _ticker?.cancel();
     _bufferingSuppressTimer?.cancel();
     _controller?.removeListener(_onValueChanged);
     _controller?.dispose();
@@ -401,13 +410,18 @@ class _VideoViewState extends State<VideoView> {
               bottom: 0,
               child: IgnorePointer(
                 ignoring: false,
-                child: ViewerVideoControls(
-                  controller: controller,
-                  onInteraction: widget.onUserInteraction,
-                  onToggleRotation: widget.onToggleRotation,
-                  onRestart: _suppressBufferingForSeek,
-                  speed: _speed,
-                  onSpeedChanged: _setSpeed,
+                // 进度/时间只让控制条自己跟着 controller 重建（原来靠 250ms
+                // 定时 setState 整个 VideoView，暂停时也在白刷）。
+                child: ValueListenableBuilder<VideoPlayerValue>(
+                  valueListenable: controller,
+                  builder: (context, _, __) => ViewerVideoControls(
+                    controller: controller,
+                    onInteraction: widget.onUserInteraction,
+                    onToggleRotation: widget.onToggleRotation,
+                    onRestart: _suppressBufferingForSeek,
+                    speed: _speed,
+                    onSpeedChanged: _setSpeed,
+                  ),
                 ),
               ),
             ),
@@ -489,7 +503,9 @@ class _SeekHud extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                forward ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
+                forward
+                    ? Icons.fast_forward_rounded
+                    : Icons.fast_rewind_rounded,
                 size: 18,
                 color: Colors.white,
               ),

@@ -162,7 +162,7 @@ String? feedWideImagePath(Media media) {
 }
 
 int _feedCacheWidth(BuildContext context, double width) =>
-    (width * MediaQuery.of(context).devicePixelRatio).round();
+    (width * MediaQuery.devicePixelRatioOf(context)).round();
 
 /// 大屏轮播：一次一张、左右滑动，右上角是「第几张/共几张」。
 ///

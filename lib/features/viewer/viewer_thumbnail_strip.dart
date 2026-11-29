@@ -170,6 +170,12 @@ class _ViewerThumbnailStripState extends State<ViewerThumbnailStrip> {
                         cacheManager: MediaCache.manager,
                         imageUrl: fullUrl(path),
                         fit: BoxFit.cover,
+                        // 缩略图只有 36 逻辑像素：按 2 倍解码就够，别把服务端
+                        // 几百像素的图整张解进内存（一条 60 张就是几十 MB）。
+                        memCacheWidth: (MediaQuery.devicePixelRatioOf(context) *
+                                _itemSize *
+                                2)
+                            .round(),
                         errorWidget: (_, __, ___) => Container(
                           color: AppColors.mediaPlaceholder,
                           child: Icon(Icons.image_outlined,

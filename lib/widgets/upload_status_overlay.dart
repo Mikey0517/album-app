@@ -1,11 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../core/design/colors.dart';
 import '../core/design/radius.dart';
 import '../core/design/text_styles.dart';
 import '../core/upload_manager.dart';
+import 'safe_local_image.dart';
 
 class UploadStatusOverlay extends StatelessWidget {
   final Widget child;
@@ -468,12 +467,11 @@ class _UploadItemTile extends StatelessWidget {
                                 child: Icon(Icons.videocam_outlined,
                                     size: 22, color: AppColors.textSecondary),
                               )
-                            : Image.file(
-                                File(item.path),
+                            : SafeLocalImage(
+                                path: item.path,
                                 fit: BoxFit.cover,
                                 cacheWidth: 120,
-                                errorBuilder: (context, error, stack) =>
-                                    Container(
+                                placeholder: Container(
                                   color: AppColors.mediaPlaceholder,
                                   child: Icon(Icons.image_outlined,
                                       size: 20, color: AppColors.textTertiary),

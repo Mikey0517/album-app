@@ -91,7 +91,9 @@ SourceDeleteFailure? sourceTargetRejection(SourceTarget target) {
   if (segments.first.startsWith('picker')) {
     // Photo Picker（含个别机型上的 picker_get 变体）的 URI 末尾是媒体 id；
     // 不是数字就没法换成系统认的单项 URI。
-    return _isMediaId(segments.last) ? null : SourceDeleteFailure.unresolvedPicker;
+    return _isMediaId(segments.last)
+        ? null
+        : SourceDeleteFailure.unresolvedPicker;
   }
   if (segments.length != 4 || segments[2] != 'media') {
     return SourceDeleteFailure.unsupported;
@@ -253,10 +255,11 @@ class MediaStore {
         },
       );
       final list = result?['items'];
-      if (list is! List || list.length != items.length) return _passThrough(items);
+      if (list is! List || list.length != items.length) {
+        return _passThrough(items);
+      }
       return [
-        for (var i = 0; i < items.length; i++)
-          _resolvedFrom(list[i], items[i]),
+        for (var i = 0; i < items.length; i++) _resolvedFrom(list[i], items[i]),
       ];
     } catch (e) {
       debugPrint('删除前校验不可用，降级为形状校验: $e');

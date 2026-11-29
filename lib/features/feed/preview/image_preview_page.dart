@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/design/colors.dart';
+import '../../../widgets/safe_local_image.dart';
 
 class ImagePreviewPage extends StatelessWidget {
   final String path;
@@ -29,10 +28,15 @@ class ImagePreviewPage extends StatelessWidget {
                 minScale: 1,
                 maxScale: 4,
                 child: Center(
-                  child: Image.file(
-                    File(path),
+                  // HEIC 先转 JPEG 再显示（引擎直接解 HEIF 会 abort 进程）；
+                  // cacheWidth 限制在屏幕物理宽度，几十 MP 的原图不会整张进内存。
+                  child: SafeLocalImage(
+                    path: path,
                     fit: BoxFit.contain,
-                    errorBuilder: (context, error, stackTrace) => Icon(
+                    cacheWidth: (MediaQuery.sizeOf(context).width *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round(),
+                    placeholder: Icon(
                       Icons.broken_image_outlined,
                       size: 48,
                       color: AppColors.textTertiary,

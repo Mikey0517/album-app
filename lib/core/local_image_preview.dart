@@ -17,7 +17,11 @@ class LocalImagePreview {
 
   /// 需要先转 JPEG 才能安全显示的扩展名。
   static const Set<String> riskyExtensions = {
-    'heic', 'heif', 'hif', 'heics', 'avif',
+    'heic',
+    'heif',
+    'hif',
+    'heics',
+    'avif',
   };
 
   static String extensionOf(String path) {
@@ -67,6 +71,16 @@ class LocalImagePreview {
   /// 引擎的 JNI 断言直接 abort。统一走原生 `inSampleSize` 采样解码 + 缩到
   /// 长边 [maxEdge]，内存可控，显示也够用（服务端大图预览同样是 2560）。
   /// 失败返回 null，页面显示占位，绝不退回去解原图。
+  /// 只有格式不安全（HEIC/HEIF/AVIF，或扩展名说谎）时才转 JPEG；其余原样返回。
+  ///
+  /// 用于「已经有 cacheWidth 限制解码尺寸」场景（发布页预览、上传列表缩略图）：
+  /// 大 JPEG 在这些地方不会 OOM，没必要再压一遍。
+  static Future<String?> resolveIfNeeded(String path) async {
+    if (path.isEmpty) return null;
+    if (await needsPreview(path)) return resolve(path);
+    return path;
+  }
+
   static Future<String?> resolve(String path, {int maxEdge = 2560}) async {
     if (path.isEmpty) return null;
     try {

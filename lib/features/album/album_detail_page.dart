@@ -126,7 +126,10 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
   /// 右下角上传按钮：能写的用户一直有（空相册也一样，见 [_buildSlivers] 的空状态）；
   /// 多选态让开底栏，首次加载与整页加载失败时不叠在提示上。
   bool get _showUploadFab =>
-      _canEdit && !_selecting && !_loading && !(_error != null && _items.isEmpty);
+      _canEdit &&
+      !_selecting &&
+      !_loading &&
+      !(_error != null && _items.isEmpty);
 
   @override
   void initState() {
@@ -214,7 +217,9 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
       if (_filter.matches(item)) visibleIds.add(item.id);
     }
     _selected.removeWhere((id) => !visibleIds.contains(id));
-    _tileKeys.removeWhere((id, _) => !_items.any((item) => item.id == id));
+    // 用 Set 比对：以前是 removeWhere 里套 _items.any，一千多张照片时是 O(n²)。
+    final loadedIds = <int>{for (final item in _items) item.id};
+    _tileKeys.removeWhere((id, _) => !loadedIds.contains(id));
   }
 
   void _selectFilter(AlbumMediaFilter filter) {
@@ -439,8 +444,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         bottom: _items.isEmpty
             ? null
             : PreferredSize(
-                preferredSize:
-                    const Size.fromHeight(kAppSegmentedBarHeight),
+                preferredSize: const Size.fromHeight(kAppSegmentedBarHeight),
                 child: AppSegmentedBarSurface(
                   child: AlbumMediaFilterBar(
                     counts: _counts,
@@ -494,9 +498,8 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
           layout.pinThresholds,
           _gridScroll.hasClients ? _gridScroll.offset : 0.0,
         );
-        final showScrubber = !_selecting &&
-            !widget.coverPickMode &&
-            displayItems.length > 12;
+        final showScrubber =
+            !_selecting && !widget.coverPickMode && displayItems.length > 12;
 
         final scrollView = CustomScrollView(
           controller: _gridScroll,
@@ -763,8 +766,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                 ),
               ),
             if (_canManage) ...[
-              const PopupMenuItem<String>(
-                  value: 'rename', child: Text('重命名')),
+              const PopupMenuItem<String>(value: 'rename', child: Text('重命名')),
               PopupMenuItem<String>(
                 value: 'delete',
                 child: Text('删除相册', style: TextStyle(color: AppColors.danger)),

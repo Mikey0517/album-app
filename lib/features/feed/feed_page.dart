@@ -107,7 +107,7 @@ class _FeedPageState extends State<FeedPage> {
   /// 以后若加多选态，把 enabled 传 false 即可。
   bool get _showTimeline =>
       shouldShowFeedTimeline(_posts.length) &&
-      MediaQuery.of(context).viewInsets.bottom == 0;
+      MediaQuery.viewInsetsOf(context).bottom == 0;
 
   Future<void> _load({bool refresh = false}) async {
     if (refresh) {
@@ -131,9 +131,8 @@ class _FeedPageState extends State<FeedPage> {
         final existing = _posts.map((e) => e.id).toSet();
         _posts.addAll(page.items.where((e) => !existing.contains(e.id)));
         _nextCursor = page.nextCursor;
-        _postKeys.removeWhere(
-          (id, _) => !_posts.any((post) => post.id == id),
-        );
+        final loadedIds = _posts.map((post) => post.id).toSet();
+        _postKeys.removeWhere((id, _) => !loadedIds.contains(id));
         if (refresh) _floatingDate = null;
         if (_floatingDate == null && _posts.isNotEmpty) {
           _floatingDate = formatDayHeader(_posts.first.postedAt);

@@ -346,6 +346,9 @@ class _LivePhotoViewState extends State<LivePhotoView> {
       cacheManager: MediaCache.manager,
       imageUrl: fullUrl(_stillPath),
       fit: BoxFit.contain,
+      memCacheWidth: (MediaQuery.sizeOf(context).width *
+              MediaQuery.devicePixelRatioOf(context))
+          .round(),
       fadeInDuration: const Duration(milliseconds: 180),
       errorWidget: (_, __, ___) => const Center(
         child:
