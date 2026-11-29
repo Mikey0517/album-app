@@ -28,6 +28,9 @@ class VideoView extends StatefulWidget {
   @visibleForTesting
   final VideoPlayerController Function(Uri url)? controllerFactory;
 
+  /// 控制条上的倍速菜单打开/关闭：页面据此暂停「控制条自动收起」。
+  final ValueChanged<bool>? onControlsMenuVisibilityChanged;
+
   const VideoView({
     super.key,
     required this.media,
@@ -39,6 +42,7 @@ class VideoView extends StatefulWidget {
     required this.onPlayingChanged,
     this.onToggleRotation,
     this.controllerFactory,
+    this.onControlsMenuVisibilityChanged,
   });
 
   @override
@@ -111,16 +115,12 @@ class _VideoViewState extends State<VideoView> {
                 ));
       _controller = controller;
       await controller.initialize();
-      try {
-        await controller.setPlaybackSpeed(_speed);
-      } catch (_) {
-        // 个别解码器（或测试替身）不支持改倍速：保持 1.0 继续播。
-      }
       controller.addListener(_onValueChanged);
       if (!mounted) return;
       setState(() => _loading = false);
       if (widget.active) {
         await controller.play();
+        await _applySpeed(force: true);
         _notifyPlaying(true);
       }
     } catch (_) {
@@ -138,12 +138,27 @@ class _VideoViewState extends State<VideoView> {
 
   Future<void> _setSpeed(double value) async {
     _speed = value;
+    if (mounted) setState(() {});
+    await _applySpeed(force: true);
+  }
+
+  /// 把 [_speed] 应用到播放器。
+  ///
+  /// 有些解码器/状态（暂停、刚 seek 完、缓冲中）会忽略一次
+  /// setPlaybackSpeed，所以「播放开始」「初始化完成」都再补一次，保证
+  /// 界面上显示的倍速和实际播放一致——之前「偶尔切不了」就是被吞了。
+  Future<void> _applySpeed({bool force = false}) async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (!force &&
+        (controller.value.playbackSpeed - _speed).abs() < 0.01) {
+      return;
+    }
     try {
-      await _controller?.setPlaybackSpeed(value);
+      await controller.setPlaybackSpeed(_speed);
     } catch (_) {
       // 个别解码器不支持某些倍速，保持原来的播放速度即可。
     }
-    if (mounted) setState(() {});
   }
 
   // ---- 左右滑动快进 / 倒退 ----
@@ -215,6 +230,7 @@ class _VideoViewState extends State<VideoView> {
       // 不能走 _notifyPlaying：它看到 _playing 已经是新值会直接 return，
       // 播放/暂停就永远通知不到外面（状态栏不隐藏、控制条不自动收起的根因）。
       widget.onPlayingChanged(playing);
+      if (playing) unawaited(_applySpeed());
     }
     // 缓冲起止要立刻重画，不能等 250ms 的 ticker：那是"窗口内不许出现转圈"
     // 之所以会闪一下的另一半原因。
@@ -296,12 +312,14 @@ class _VideoViewState extends State<VideoView> {
                 errorWidget: (_, __, ___) => const SizedBox.shrink(),
               )
             : null);
+    // 暂停时把横向拖拽让给 PageView（左右切换媒体）；只有播放中才是快进/倒退。
+    final seeking = initialized && controller.value.isPlaying;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onToggleUi,
-      onHorizontalDragStart: _onSeekDragStart,
-      onHorizontalDragUpdate: _onSeekDragUpdate,
-      onHorizontalDragEnd: _onSeekDragEnd,
+      onHorizontalDragStart: seeking ? _onSeekDragStart : null,
+      onHorizontalDragUpdate: seeking ? _onSeekDragUpdate : null,
+      onHorizontalDragEnd: seeking ? _onSeekDragEnd : null,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -421,6 +439,8 @@ class _VideoViewState extends State<VideoView> {
                     onRestart: _suppressBufferingForSeek,
                     speed: _speed,
                     onSpeedChanged: _setSpeed,
+                    onMenuVisibilityChanged:
+                        widget.onControlsMenuVisibilityChanged,
                   ),
                 ),
               ),

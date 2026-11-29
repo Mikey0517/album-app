@@ -80,6 +80,9 @@ class ViewerVideoControls extends StatelessWidget {
   /// 改倍速；null 时不显示倍速按钮。
   final ValueChanged<double>? onSpeedChanged;
 
+  /// 倍速菜单打开/关闭（页面用来暂停控制条自动收起）。
+  final ValueChanged<bool>? onMenuVisibilityChanged;
+
   const ViewerVideoControls({
     super.key,
     required this.controller,
@@ -88,6 +91,7 @@ class ViewerVideoControls extends StatelessWidget {
     this.onRestart,
     this.speed = 1,
     this.onSpeedChanged,
+    this.onMenuVisibilityChanged,
   });
 
   @override
@@ -127,6 +131,7 @@ class ViewerVideoControls extends StatelessWidget {
               onInteraction();
               onSpeedChanged!(value);
             },
+      onMenuVisibilityChanged: onMenuVisibilityChanged,
     );
   }
 }
@@ -143,6 +148,7 @@ class ViewerVideoControlsLayout extends StatelessWidget {
   final VoidCallback? onToggleRotation;
   final double speed;
   final ValueChanged<double>? onSpeedChanged;
+  final ValueChanged<bool>? onMenuVisibilityChanged;
 
   const ViewerVideoControlsLayout({
     super.key,
@@ -155,6 +161,7 @@ class ViewerVideoControlsLayout extends StatelessWidget {
     this.onToggleRotation,
     this.speed = 1,
     this.onSpeedChanged,
+    this.onMenuVisibilityChanged,
   });
 
   @override
@@ -252,6 +259,7 @@ class ViewerVideoControlsLayout extends StatelessWidget {
                   speed: speed,
                   onChanged: onSpeedChanged!,
                   compact: landscape,
+                  onMenuVisibilityChanged: onMenuVisibilityChanged,
                 ),
               if (onToggleRotation != null)
                 IconButton(
@@ -282,11 +290,13 @@ class _SpeedButton extends StatelessWidget {
   final double speed;
   final ValueChanged<double> onChanged;
   final bool compact;
+  final ValueChanged<bool>? onMenuVisibilityChanged;
 
   const _SpeedButton({
     required this.speed,
     required this.onChanged,
     required this.compact,
+    this.onMenuVisibilityChanged,
   });
 
   String get _label {
@@ -301,7 +311,12 @@ class _SpeedButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return PopupMenuButton<double>(
       initialValue: speed,
-      onSelected: onChanged,
+      onOpened: () => onMenuVisibilityChanged?.call(true),
+      onCanceled: () => onMenuVisibilityChanged?.call(false),
+      onSelected: (value) {
+        onMenuVisibilityChanged?.call(false);
+        onChanged(value);
+      },
       tooltip: '播放速度',
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 96),

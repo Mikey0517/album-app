@@ -77,6 +77,9 @@ class _MediaViewerPageState extends State<MediaViewerPage>
   /// 视频播放时是否已经切到沉浸式（状态栏藏起来）。
   bool _immersive = false;
 
+  /// 倍速菜单打开中：控制条不要自动收起（否则菜单按钮被卸载，选完也没反应）。
+  bool _controlsMenuOpen = false;
+
   Media get _current => widget.items[_index.clamp(0, widget.items.length - 1)];
 
   @override
@@ -163,10 +166,24 @@ class _MediaViewerPageState extends State<MediaViewerPage>
 
   void _scheduleHide() {
     _hideTimer?.cancel();
-    if (!_playing) return;
+    if (!_playing || _controlsMenuOpen) return;
     _hideTimer = Timer(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _uiVisible = false);
+      if (mounted && !_controlsMenuOpen) setState(() => _uiVisible = false);
     });
+  }
+
+  /// 控制条上的菜单（倍速）打开/关闭：打开期间保持 UI 可见。
+  void _onControlsMenuVisibilityChanged(bool open) {
+    if (!mounted) return;
+    setState(() {
+      _controlsMenuOpen = open;
+      if (open) _uiVisible = true;
+    });
+    if (open) {
+      _hideTimer?.cancel();
+    } else {
+      _scheduleHide();
+    }
   }
 
   void _onPlayingChanged(bool playing) {
@@ -355,6 +372,8 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                         onUserInteraction: _userInteraction,
                         onPlayingChanged: _onPlayingChanged,
                         onToggleRotation: _toggleOrientation,
+                        onControlsMenuVisibilityChanged:
+                            _onControlsMenuVisibilityChanged,
                       );
                     }
                     return ImageView(
