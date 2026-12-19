@@ -353,7 +353,7 @@ class _FeedPageState extends State<FeedPage> {
     final slivers = <Widget>[
       SliverPersistentHeader(
         pinned: true,
-        delegate: _FloatingDateHeaderDelegate(headerText),
+        delegate: FeedDateHeaderDelegate(headerText),
       ),
     ];
     final sliverKeys = <GlobalKey>[];
@@ -526,10 +526,11 @@ class FeedTimelineLayer extends StatelessWidget {
   }
 }
 
-class _FloatingDateHeaderDelegate extends SliverPersistentHeaderDelegate {
+/// 朋友圈动态流的吸顶日期头（搜索页也用同一份：样式与规则完全一致）。
+class FeedDateHeaderDelegate extends SliverPersistentHeaderDelegate {
   final String text;
 
-  _FloatingDateHeaderDelegate(this.text);
+  FeedDateHeaderDelegate(this.text);
 
   @override
   double get minExtent => kFeedDateHeaderHeight;
@@ -551,7 +552,7 @@ class _FloatingDateHeaderDelegate extends SliverPersistentHeaderDelegate {
   }
 
   @override
-  bool shouldRebuild(covariant _FloatingDateHeaderDelegate oldDelegate) {
+  bool shouldRebuild(covariant FeedDateHeaderDelegate oldDelegate) {
     // 主题切换时颜色是运行时取色，日期文字不变也要重建。
     return true;
   }

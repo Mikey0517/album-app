@@ -12,11 +12,11 @@ import '../../models/media.dart';
 import '../../models/paged.dart';
 import '../../models/post.dart';
 import '../../widgets/app_glass.dart';
-import '../../widgets/date_header.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/loading_view.dart';
 import '../viewer/media_viewer_page.dart';
-import 'feed_page.dart' show FeedRefreshGlassLayer;
+import 'feed_page.dart'
+    show FeedDateHeaderDelegate, FeedRefreshGlassLayer, kFeedDateHeaderHeight;
 import 'post_card.dart';
 
 /// 朋友圈搜索：顶部搜索框 + 与朋友圈同款的 PostCard 列表，关键词高亮。
@@ -51,6 +51,12 @@ class _PostSearchPageState extends State<PostSearchPage> {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scroll = ScrollController();
   Timer? _debounce;
+
+  /// 吸顶日期头（和朋友圈同一套）：滚动时取「最上面那条可见动态」的日期。
+  final GlobalKey _scrollViewKey = GlobalKey();
+  final Map<int, GlobalKey> _postKeys = {};
+  String? _floatingDate;
+  bool _dateUpdateScheduled = false;
 
   /// 请求序号：只有最新一次搜索/续页的结果才允许写进状态。
   int _requestSeq = 0;
@@ -116,6 +122,8 @@ class _PostSearchPageState extends State<PostSearchPage> {
         _error = null;
         _nextCursor = null;
         _posts.clear();
+        _floatingDate = null;
+        _postKeys.clear();
       });
       return;
     }
@@ -127,6 +135,8 @@ class _PostSearchPageState extends State<PostSearchPage> {
       _error = null;
       _nextCursor = null;
       _posts.clear();
+      _floatingDate = null;
+      _postKeys.clear();
     });
     try {
       final page = await _load(query, null);
@@ -137,7 +147,11 @@ class _PostSearchPageState extends State<PostSearchPage> {
           ..addAll(page.items);
         _nextCursor = page.nextCursor;
         _loading = false;
+        if (_posts.isNotEmpty) {
+          _floatingDate = formatDayHeader(_posts.first.postedAt);
+        }
       });
+      _scheduleFloatingDateUpdate();
     } catch (e) {
       if (!mounted || seq != _requestSeq) return;
       setState(() {
@@ -148,9 +162,44 @@ class _PostSearchPageState extends State<PostSearchPage> {
   }
 
   void _onScroll() {
+    _scheduleFloatingDateUpdate();
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
     if (position.pixels >= position.maxScrollExtent - 320) _loadMore();
+  }
+
+  /// 每帧最多算一次：滚动停下/新数据进来后补算吸顶日期。
+  void _scheduleFloatingDateUpdate() {
+    if (_dateUpdateScheduled) return;
+    _dateUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _dateUpdateScheduled = false;
+      _updateFloatingDate();
+    });
+  }
+
+  /// 与朋友圈同一条规则：吸顶日期头下面第一条可见动态的日期。
+  void _updateFloatingDate() {
+    if (!mounted || _posts.isEmpty) return;
+    final scrollContext = _scrollViewKey.currentContext;
+    final scrollBox = scrollContext?.findRenderObject();
+    if (scrollBox is! RenderBox || !scrollBox.hasSize) return;
+    final viewportTop = scrollBox.localToGlobal(Offset.zero).dy;
+    final contentTop = viewportTop + kFeedDateHeaderHeight;
+    String? nextDate;
+    for (final post in _posts) {
+      final context = _postKeys[post.id]?.currentContext;
+      final box = context?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      final bottom = top + box.size.height;
+      if (bottom <= contentTop + 1) continue;
+      nextDate = formatDayHeader(post.postedAt);
+      break;
+    }
+    if (nextDate != null && nextDate != _floatingDate) {
+      setState(() => _floatingDate = nextDate);
+    }
   }
 
   Future<void> _loadMore() async {
@@ -186,10 +235,13 @@ class _PostSearchPageState extends State<PostSearchPage> {
     final index = _posts.indexWhere((post) => post.id == updated.id);
     if (index < 0) return;
     setState(() => _posts[index] = updated);
+    _scheduleFloatingDateUpdate();
   }
 
   void _removePost(int id) {
     setState(() => _posts.removeWhere((post) => post.id == id));
+    _postKeys.remove(id);
+    _scheduleFloatingDateUpdate();
   }
 
   void _openMedia(List<Media> medias, int index) {
@@ -213,39 +265,51 @@ class _PostSearchPageState extends State<PostSearchPage> {
           elevation: 0,
           scrolledUnderElevation: 0,
           leading: const BackButton(),
-          titleSpacing: 0,
-          title: TextField(
-            controller: _controller,
-            autofocus: true,
-            textInputAction: TextInputAction.search,
-            style: AppText.body,
-            onChanged: _onChanged,
-            onSubmitted: _onSubmitted,
-            decoration: InputDecoration(
-              hintText: '搜索朋友圈动态',
-              hintStyle: AppText.body.copyWith(color: AppColors.textTertiary),
-              prefixIcon: const Icon(Icons.search, size: 20),
-              prefixIconConstraints:
-                  const BoxConstraints(minWidth: 36, minHeight: 36),
-              isDense: true,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(24),
-                borderSide: BorderSide.none,
+          // 左右都按规范留白：标题不贴返回键，输入框右边也不贴屏幕边
+          // （之前清空按钮撤掉后，输入框直接顶到边框上了）。
+          titleSpacing: AppSpacing.sm,
+          title: Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.lg),
+            child: TextField(
+              controller: _controller,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              style: AppText.body,
+              onChanged: _onChanged,
+              onSubmitted: _onSubmitted,
+              decoration: InputDecoration(
+                hintText: '搜索朋友圈动态',
+                hintStyle: AppText.body.copyWith(color: AppColors.textTertiary),
+                prefixIcon: const Icon(Icons.search, size: 20),
+                prefixIconConstraints:
+                    const BoxConstraints(minWidth: 36, minHeight: 36),
+                suffixIcon: _controller.text.isEmpty
+                    ? null
+                    : IconButton(
+                        onPressed: _clear,
+                        tooltip: '清空',
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
+                        ),
+                      ),
+                suffixIconConstraints:
+                    const BoxConstraints(minWidth: 36, minHeight: 36),
+                isDense: true,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(24),
+                  borderSide: BorderSide.none,
+                ),
+                filled: true,
+                fillColor: AppColors.bgSurface.withValues(alpha: 0.55),
               ),
-              filled: true,
-              fillColor: AppColors.bgSurface.withValues(alpha: 0.55),
             ),
           ),
-          actions: [
-            if (_controller.text.isNotEmpty)
-              IconButton(
-                onPressed: _clear,
-                tooltip: '清空',
-                icon: const Icon(Icons.close_rounded, size: 22),
-              ),
-          ],
         ),
         body: _buildBody(),
       ),
@@ -281,50 +345,47 @@ class _PostSearchPageState extends State<PostSearchPage> {
   }
 
   Widget _buildResults() {
-    // 扁平化「日期头 | 动态」两种行：builder 只构建视口内的那几行。
-    final rows = <_SearchRow>[];
-    String? lastDate;
-    for (final post in _posts) {
-      final date = formatDayHeader(post.postedAt);
-      if (date != lastDate) {
-        lastDate = date;
-        rows.add(_SearchRow.header(date));
-      }
-      rows.add(_SearchRow.post(post));
-    }
     final hasFooter = _loadingMore || _nextCursor == null;
+    final headerText = _floatingDate ?? formatDayHeader(_posts.first.postedAt);
     return RefreshIndicator(
       color: AppColors.primary,
       onRefresh: () => _search(_query),
       child: FeedRefreshGlassLayer(
-        child: ListView.builder(
+        child: CustomScrollView(
+          key: _scrollViewKey,
           controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.only(bottom: AppSpacing.xl),
-          itemCount: rows.length + (hasFooter ? 1 : 0),
-          itemBuilder: (context, index) {
-            if (index >= rows.length) {
-              return _buildFooter();
-            }
-            final row = rows[index];
-            final date = row.date;
-            if (date != null) {
-              return DateHeader(
-                text: date,
-                height: null,
-                padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
-              );
-            }
-            final post = row.post!;
-            return PostCard(
-              key: ValueKey('search_${post.id}'),
-              post: post,
-              highlight: _query,
-              onOpenMedia: _openMedia,
-              onEdited: _replacePost,
-              onDeleted: () => _removePost(post.id),
-            );
-          },
+          slivers: [
+            // 和朋友圈完全同一份吸顶日期头（同一个 delegate、同一套样式）。
+            SliverPersistentHeader(
+              pinned: true,
+              delegate: FeedDateHeaderDelegate(headerText),
+            ),
+            SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final post = _posts[index];
+                  final postKey =
+                      _postKeys.putIfAbsent(post.id, () => GlobalKey());
+                  return PostCard(
+                    key: postKey,
+                    post: post,
+                    highlight: _query,
+                    onOpenMedia: _openMedia,
+                    onEdited: _replacePost,
+                    onDeleted: () => _removePost(post.id),
+                  );
+                },
+                childCount: _posts.length,
+              ),
+            ),
+            if (hasFooter)
+              SliverToBoxAdapter(child: _buildFooter())
+            else
+              const SliverToBoxAdapter(
+                child: SizedBox(height: AppSpacing.xl),
+              ),
+          ],
         ),
       ),
     );
@@ -344,15 +405,6 @@ class _PostSearchPageState extends State<PostSearchPage> {
   }
 }
 
-/// 结果列表的一行：日期头或一条动态。
-class _SearchRow {
-  final String? date;
-  final Post? post;
-
-  const _SearchRow.header(this.date) : post = null;
-  const _SearchRow.post(this.post) : date = null;
-}
-
 class _SearchHint extends StatelessWidget {
   const _SearchHint();
 
@@ -367,11 +419,6 @@ class _SearchHint extends StatelessWidget {
           Text(
             '输入关键词搜索朋友圈动态',
             style: AppText.body.copyWith(color: AppColors.textSecondary),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            '文字里出现关键词的动态都会列出来',
-            style: AppText.caption,
           ),
         ],
       ),
