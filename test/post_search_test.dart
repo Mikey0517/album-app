@@ -19,10 +19,8 @@ Post _post(int id, String content) => Post(
 void main() {
   test('highlightSpans：命中片段加高亮，其余保持原文', () {
     final spans = highlightSpans('宝宝今天笑了，宝宝真棒', '宝宝');
-    final texts = spans
-        .whereType<TextSpan>()
-        .map((span) => span.text ?? '')
-        .join();
+    final texts =
+        spans.whereType<TextSpan>().map((span) => span.text ?? '').join();
     expect(texts, '宝宝今天笑了，宝宝真棒');
     final highlighted = spans
         .whereType<TextSpan>()
@@ -43,8 +41,7 @@ void main() {
     expect(highlightSpans('没有关键词', '').length, 1);
   });
 
-  testWidgets('搜索页：结果用朋友圈卡片展示，高亮命中文字，滚到底加载下一页',
-      (tester) async {
+  testWidgets('搜索页：结果用朋友圈卡片展示，高亮命中文字，滚到底加载下一页', (tester) async {
     final calls = <String>[];
     Future<Paged<Post>> loader(String query, String? cursor) async {
       calls.add('$query|$cursor');

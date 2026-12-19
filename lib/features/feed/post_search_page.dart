@@ -28,7 +28,8 @@ import 'post_card.dart';
 ///   滚到底按游标续页，不会一次性把整库动态都拉下来；
 /// - 关键词只在有结果时对当前文案做一次线性 indexOf 拆 span，不做全量正则。
 /// 搜索数据入口（测试注入用）。
-typedef PostSearchLoader = Future<Paged<Post>> Function(String query, String? cursor);
+typedef PostSearchLoader = Future<Paged<Post>> Function(
+    String query, String? cursor);
 
 class PostSearchPage extends StatefulWidget {
   /// 从别处带进来的初始关键词（可选）。
