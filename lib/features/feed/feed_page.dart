@@ -20,6 +20,7 @@ import 'compose_page.dart';
 import 'feed_timeline.dart';
 import 'on_this_day_page.dart';
 import 'post_card.dart';
+import 'post_search_page.dart';
 
 class FeedPage extends StatefulWidget {
   const FeedPage({super.key});
@@ -168,6 +169,12 @@ class _FeedPageState extends State<FeedPage> {
     );
   }
 
+  void _openSearch() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const PostSearchPage()),
+    );
+  }
+
   Future<void> _compose() async {
     final created = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(builder: (context) => const ComposePage()),
@@ -250,22 +257,33 @@ class _FeedPageState extends State<FeedPage> {
           surfaceTintColor: Colors.transparent,
           title: const Text('朋友圈'),
           centerTitle: true,
+          // 随机回顾 + 那年今日放左边；右边只剩搜索 + 发布。
+          leadingWidth: 96,
+          leading: Row(
+            children: [
+              IconButton(
+                onPressed: _randomLoading ? null : _openRandom,
+                tooltip: '随机回顾',
+                icon: _randomLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.shuffle_rounded, size: 22),
+              ),
+              IconButton(
+                onPressed: _openOnThisDay,
+                tooltip: '那年今日',
+                icon: const Icon(Icons.history_rounded, size: 23),
+              ),
+            ],
+          ),
           actions: [
             IconButton(
-              onPressed: _randomLoading ? null : _openRandom,
-              tooltip: '随机回顾',
-              icon: _randomLoading
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.shuffle_rounded, size: 22),
-            ),
-            IconButton(
-              onPressed: _openOnThisDay,
-              tooltip: '那年今日',
-              icon: const Icon(Icons.history_rounded, size: 23),
+              onPressed: _openSearch,
+              tooltip: '搜索动态',
+              icon: const Icon(Icons.search_rounded, size: 23),
             ),
             IconButton(
               onPressed: _compose,

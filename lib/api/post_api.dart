@@ -25,6 +25,23 @@ class PostApi {
     return Paged.fromJson(_asMap(response.data), Post.fromJson);
   }
 
+  /// 搜索朋友圈动态：文案包含 [query] 的动态，游标分页（与时间线同构）。
+  static Future<Paged<Post>> search({
+    required String query,
+    String? cursor,
+    int limit = 20,
+  }) async {
+    final response = await _dio.get<dynamic>(
+      '/api/posts/search',
+      queryParameters: {
+        'q': query,
+        'limit': limit,
+        if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+      },
+    );
+    return Paged.fromJson(_asMap(response.data), Post.fromJson);
+  }
+
   static Future<int> create({
     required String content,
     required List<XFile> files,

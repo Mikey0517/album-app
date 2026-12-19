@@ -12,6 +12,7 @@ import '../../core/design/spacing.dart';
 import '../../core/design/text_styles.dart';
 import '../../core/feed_view_settings.dart';
 import '../../core/formatters.dart';
+import '../../core/text_highlight.dart';
 import '../../core/url_utils.dart';
 import '../../models/media.dart';
 import '../../models/post.dart';
@@ -27,12 +28,16 @@ class PostCard extends StatefulWidget {
   /// 文案改完回来了：列表拿更新后的这条动态就地替换，不用整页重拉。
   final ValueChanged<Post>? onEdited;
 
+  /// 搜索页传入的关键词：文案里命中的片段高亮显示。
+  final String? highlight;
+
   const PostCard({
     super.key,
     required this.post,
     required this.onOpenMedia,
     required this.onDeleted,
     this.onEdited,
+    this.highlight,
   });
 
   @override
@@ -395,7 +400,17 @@ class _PostCardState extends State<PostCard> {
 
   bool get _hasCaption => (widget.post.content ?? '').trim().isNotEmpty;
 
-  Widget _buildCaption() => Text(widget.post.content!, style: AppText.body);
+  Widget _buildCaption() {
+    final content = widget.post.content!;
+    final highlight = widget.highlight?.trim() ?? '';
+    if (highlight.isEmpty) return Text(content, style: AppText.body);
+    return Text.rich(
+      TextSpan(
+        style: AppText.body,
+        children: highlightSpans(content, highlight),
+      ),
+    );
+  }
 
   /// 大屏：**不套卡片**。照片铺满屏宽、没有圆角和描边，头图上面是作者那一行，
   /// 说明文字压在照片下面——页面背景就是它的底。
