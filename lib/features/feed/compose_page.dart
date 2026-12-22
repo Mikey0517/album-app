@@ -44,6 +44,11 @@ class ComposePage extends StatefulWidget {
   static Future<PickedMediaResult> Function({int limit}) pickMediaFiles =
       pickMultipleMediaFiles;
 
+  /// 选视频时读时长的实现；测试环境没有播放器插件，单测注入固定值。
+  @visibleForTesting
+  static Future<int?> Function(String path) videoDurationProbe =
+      _probeVideoDuration;
+
   @override
   State<ComposePage> createState() => _ComposePageState();
 }
@@ -60,6 +65,10 @@ class _ComposePageState extends State<ComposePage> {
 
   /// 点过「保存」才上传；上传成功的 id 记在这里，重试时不会重复上传。
   final Map<_EditMedia, int> _uploadedIds = {};
+
+  /// 编辑时从动态里移除的已有媒体（还没保存）。如果用户又选了同一个文件回来，
+  /// 直接复用它的媒体 id —— 文件早就上传过了，没必要再传一遍。
+  final List<Media> _removedRemote = [];
 
   /// 编辑模式下有没有动过媒体（删/加/排序）。只改文案时不该提示「放弃编辑」。
   bool _editMediaTouched = false;
@@ -197,9 +206,15 @@ class _ComposePageState extends State<ComposePage> {
         int? durationMs;
         var isMotion = false;
         if (type == 'video') {
-          durationMs = await _getVideoDurationMs(file.path);
+          durationMs = await ComposePage.videoDurationProbe(file.path);
         } else {
           isMotion = await isMotionPhotoFile(file.path);
+        }
+        int? fileSize;
+        try {
+          fileSize = await file.length();
+        } catch (_) {
+          // 拿不到大小就按「没上传过」处理，照常上传。
         }
         picked.add(
           _PickedMedia(
@@ -209,6 +224,7 @@ class _ComposePageState extends State<ComposePage> {
             type: type,
             durationMs: durationMs,
             isMotion: isMotion,
+            fileSize: fileSize,
           ),
         );
       }
@@ -217,15 +233,38 @@ class _ComposePageState extends State<ComposePage> {
         _toast('未识别到支持的图片或视频');
         return;
       }
-      setState(() {
-        if (_isEditing) {
-          // 新选的追加在末尾：用户随后还能拖动调整顺序。
-          _editItems.addAll(picked.map(_EditMedia.local));
+      // 编辑时可能选到已经上传过的同一个视频（比如刚移除又想加回来）：
+      // 服务端已经有这个文件了，不再上传一遍，直接复用它的媒体 id。
+      var skippedExisting = 0;
+      final additions = <_EditMedia>[];
+      for (final media in picked) {
+        final existing = _isEditing ? _findUploadedMatch(media) : null;
+        if (existing == null) {
+          additions.add(_EditMedia.local(media));
+          continue;
+        }
+        if (_removedRemote.remove(existing)) {
+          additions.add(_EditMedia.remote(existing));
           _editMediaTouched = true;
         } else {
-          _medias.addAll(picked);
+          // 已经在编辑列表里了：别再加一个重复项。
+          skippedExisting++;
         }
-      });
+      }
+      if (skippedExisting > 0 && mounted) {
+        _toast('这个视频已经在动态里了');
+      }
+      if (additions.isNotEmpty) {
+        setState(() {
+          if (_isEditing) {
+            // 新选的追加在末尾：用户随后还能拖动调整顺序。
+            _editItems.addAll(additions);
+            _editMediaTouched = true;
+          } else {
+            _medias.addAll(picked);
+          }
+        });
+      }
     } on PlatformException {
       // 用户取消或权限被拒绝，静默返回。
     } catch (e) {
@@ -250,11 +289,41 @@ class _ComposePageState extends State<ComposePage> {
     list.insert(to.clamp(0, list.length), item);
   }
 
+  /// 编辑时选到的本地媒体是不是已经上传过的同一个文件（当前列表或本次移除的）。
+  ///
+  /// 只对视频按「字节数相等」判断（图片体积小、同字节数更容易撞车，仍照常上传）；
+  /// 视频能拿到时长时再要求时长接近，双重确认。
+  Media? _findUploadedMatch(_PickedMedia picked) {
+    if (picked.type != 'video') return null;
+    final size = picked.fileSize;
+    if (size == null) return null;
+    bool same(Media media) {
+      if (media.type != 'video' || media.fileSize == null) return false;
+      if (media.fileSize != size) return false;
+      final localDuration = picked.durationMs;
+      final remoteDuration = media.durationMs;
+      if (localDuration != null && remoteDuration != null) {
+        return (localDuration - remoteDuration).abs() <= 150;
+      }
+      return true;
+    }
+
+    for (final item in _editItems) {
+      final remote = item.remote;
+      if (remote != null && same(remote)) return remote;
+    }
+    for (final media in _removedRemote) {
+      if (same(media)) return media;
+    }
+    return null;
+  }
+
   /// 编辑模式删掉一项：已经从「保存」里上传过的话顺手清掉，不留孤儿文件。
   void _removeEditMedia(int index) {
     if (index < 0 || index >= _editItems.length) return;
     final item = _editItems[index];
     final uploadedId = _uploadedIds.remove(item);
+    if (item.remote != null) _removedRemote.add(item.remote!);
     setState(() {
       _editItems.removeAt(index);
       _editMediaTouched = true;
@@ -283,19 +352,6 @@ class _ComposePageState extends State<ComposePage> {
     if (mimeType != null && mimeType.startsWith('image/')) return 'image';
     if (mimeType != null && mimeType.startsWith('video/')) return 'video';
     return null;
-  }
-
-  Future<int?> _getVideoDurationMs(String path) async {
-    VideoPlayerController? controller;
-    try {
-      controller = VideoPlayerController.file(File(path));
-      await controller.initialize();
-      return controller.value.duration.inMilliseconds;
-    } catch (_) {
-      return null;
-    } finally {
-      await controller?.dispose();
-    }
   }
 
   Future<void> _previewMedia(int index) async {
@@ -1114,6 +1170,9 @@ class _PickedMedia {
   final int? durationMs;
   final bool isMotion;
 
+  /// 本地文件字节数：编辑时用它判断是不是已经上传过的同一个视频。
+  final int? fileSize;
+
   /// 系统相册里的 URI（Android Photo Picker 才有），用来删除手机原图。
   final String? uri;
 
@@ -1123,6 +1182,7 @@ class _PickedMedia {
     this.durationMs,
     this.isMotion = false,
     this.uri,
+    this.fileSize,
   });
 
   String get filename {
@@ -1132,6 +1192,19 @@ class _PickedMedia {
   }
 
   String get durationLabel => mediaDurationLabel(durationMs);
+}
+
+Future<int?> _probeVideoDuration(String path) async {
+  VideoPlayerController? controller;
+  try {
+    controller = VideoPlayerController.file(File(path));
+    await controller.initialize();
+    return controller.value.duration.inMilliseconds;
+  } catch (_) {
+    return null;
+  } finally {
+    await controller?.dispose();
+  }
 }
 
 /// 视频时长文案：3:07 / 1:02:03；时长缺失时退回 0:00。

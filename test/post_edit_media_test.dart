@@ -554,4 +554,157 @@ void main() {
       reason: '编辑格的时长由自己的 _MediaBadge 画，AlbumThumb 不能再画一个',
     );
   });
+  testWidgets('编辑不新增媒体直接保存：只 PUT，已上传的媒体不再上传', (tester) async {
+    sizePhone(tester);
+    final fake = _installFake((options) {
+      if (options.method == 'PUT') {
+        return _jsonBody(_postJson(
+          editedAt: '2026-01-02T09:00:00',
+          mediaIds: const [101, 102],
+        ));
+      }
+      return _jsonBody(_postJson());
+    });
+    await tester.pumpWidget(
+      _cardHost(PostCard(
+        post: _post(),
+        onOpenMedia: (_, __) {},
+        onDeleted: () {},
+        onEdited: (_) {},
+      )),
+    );
+    await tester.pump();
+    await _openEdit(tester);
+    await tester.tap(find.widgetWithText(TextButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(fake.calls, ['PUT /api/posts/7'], reason: '已有媒体只有 id 提交，不上传文件');
+  });
+
+  testWidgets('保存失败后重试：已上传成功的新增媒体不重复上传', (tester) async {
+    sizePhone(tester);
+    mockPickedFile();
+    var putCount = 0;
+    final fake = _installFake((options) {
+      if (options.path == '/api/posts/media') {
+        return _jsonBody({
+          'items': [_mediaJson(900, postId: null)],
+        });
+      }
+      if (options.method == 'PUT') {
+        putCount++;
+        if (putCount == 1) {
+          return _jsonBody({'detail': '服务器错误'}, status: 500);
+        }
+        return _jsonBody(_postJson(
+          editedAt: '2026-01-02T09:00:00',
+          mediaIds: const [101, 900],
+        ));
+      }
+      return _jsonBody(_postJson(mediaIds: const [101]));
+    });
+    await tester.pumpWidget(
+      _cardHost(PostCard(
+        post: _post(mediaIds: const [101]),
+        onOpenMedia: (_, __) {},
+        onDeleted: () {},
+        onEdited: (_) {},
+      )),
+    );
+    await tester.pump();
+    await _openEdit(tester);
+    await _tapAddMedia(tester);
+    await _tapSave(tester);
+    expect(fake.calls, contains('POST /api/posts/media'));
+    await _tapSave(tester);
+    final posts =
+        fake.calls.where((call) => call == 'POST /api/posts/media').length;
+    expect(posts, 1, reason: '已上传成功的新增媒体重试时不应再传一次');
+  });
+
+  testWidgets('编辑时移除的视频又选回来：复用原媒体 id，不重新上传', (tester) async {
+    sizePhone(tester);
+    final fake = _installFake((options) {
+      if (options.method == 'PUT') {
+        return _jsonBody(_postJson(
+          editedAt: '2026-01-02T09:00:00',
+          mediaIds: const [301],
+        ));
+      }
+      return _jsonBody(_postJson(mediaIds: const [301]));
+    });
+    final video = Media(
+      id: 301,
+      type: 'video',
+      thumbUrl: null,
+      url: '/files/v.mp4',
+      width: 1920,
+      height: 1080,
+      durationMs: 1636971,
+      takenAt: DateTime(2026, 1, 1, 10),
+      createdAt: DateTime(2026, 1, 1, 10),
+      postId: 7,
+      thumbFailed: true,
+      fileSize: 123456,
+    );
+    final post = Post(
+      id: 7,
+      authorId: 1,
+      authorNickname: '我',
+      content: '旧的正文',
+      postedAt: DateTime(2026, 1, 1, 10),
+      medias: [video],
+    );
+    final pickedPath = '${tempDir.path}/v.mp4';
+    File(pickedPath).writeAsBytesSync(List.filled(123456, 1));
+    ComposePage.pickMediaFiles = ({int limit = 9}) async => PickedMediaResult(
+          items: [
+            PickedMediaFile(
+              file: XFile(pickedPath, name: 'v.mp4', mimeType: 'video/mp4'),
+            ),
+          ],
+        );
+
+    final oldProbe = ComposePage.videoDurationProbe;
+    ComposePage.videoDurationProbe = (_) async => 1636971;
+    addTearDown(() => ComposePage.videoDurationProbe = oldProbe);
+
+    Post? edited;
+    await tester.pumpWidget(
+      _cardHost(PostCard(
+        post: post,
+        onOpenMedia: (_, __) {},
+        onDeleted: () {},
+        onEdited: (updated) => edited = updated,
+      )),
+    );
+    await tester.pump();
+    await _openEdit(tester);
+    expect(_thumbIds(tester), [301]);
+
+    // 移除已有视频，再通过「+」把同一个视频选回来。
+    await tester.tap(_tileCloseIcon());
+    await tester.pumpAndSettle();
+    expect(find.byType(AlbumThumb), findsNothing);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(Icons.add));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    });
+    await tester.pumpAndSettle();
+    expect(_thumbIds(tester), [301], reason: '选回来的是已上传过的视频，直接复用');
+
+    await tester.tap(find.widgetWithText(TextButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(
+      fake.calls.where((call) => call == 'POST /api/posts/media'),
+      isEmpty,
+      reason: '同一个已上传视频不应再传一遍',
+    );
+    final put = fake.requests.firstWhere((request) => request.method == 'PUT');
+    expect(put.data, {
+      'content': '旧的正文',
+      'media_ids': [301],
+    });
+    expect(edited, isNotNull);
+  });
 }
