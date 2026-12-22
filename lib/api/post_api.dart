@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/api_client.dart';
@@ -10,6 +12,12 @@ import '../models/post.dart';
 
 class PostApi {
   static final Dio _dio = ApiClient.dio;
+
+  /// 大文件上传时「多久没有任何字节进展」就判定连接已经死了。
+  /// 正常上传时进度回调会不断把定时器往后推；锁屏/切网后的 TCP 半开连接
+  /// 不会报错，只靠 2 小时的 sendTimeout 会让发布页一直转圈。
+  @visibleForTesting
+  static Duration uploadStallTimeout = const Duration(seconds: 90);
 
   static Future<Paged<Post>> list({
     String? cursor,
@@ -59,13 +67,56 @@ class PostApi {
         ),
       );
     }
-    final response = await _dio.post<dynamic>(
-      '/api/posts',
-      data: form,
-      onSendProgress: onSendProgress,
-    );
-    final map = _asMap(response.data);
-    return (map['id'] as num).toInt();
+    final cancelToken = CancelToken();
+    Timer? watchdog;
+    var stalled = false;
+    void armWatchdog() {
+      watchdog?.cancel();
+      watchdog = Timer(uploadStallTimeout, () {
+        stalled = true;
+        if (!cancelToken.isCancelled) cancelToken.cancel('stalled');
+      });
+    }
+
+    armWatchdog();
+    try {
+      final response = await _dio.post<dynamic>(
+        '/api/posts',
+        data: form,
+        // 朋友圈可以带 27 分钟的长视频（约 1.6GB）：默认的 5 分钟发送超时会在
+        // 上传还没结束就把请求掐断。发送/处理都给足时间（其它接口仍用 5 分钟）。
+        options: Options(
+          sendTimeout: const Duration(hours: 2),
+          receiveTimeout: const Duration(minutes: 30),
+        ),
+        cancelToken: cancelToken,
+        onSendProgress: (sent, total) {
+          if (total > 0 && sent >= total) {
+            // 字节发完，进入服务端处理（hash/落盘/ffprobe）：不再按发送进度判死，
+            // 由 receiveTimeout 兜底。
+            watchdog?.cancel();
+          } else {
+            armWatchdog();
+          }
+          onSendProgress?.call(sent, total);
+        },
+      );
+      final map = _asMap(response.data);
+      return (map['id'] as num).toInt();
+    } on DioException catch (e) {
+      if (stalled) {
+        // 对外仍是 sendTimeout 语义：页面提示「网络超时」，重试由用户决定。
+        throw DioException(
+          requestOptions: e.requestOptions,
+          type: DioExceptionType.sendTimeout,
+          error: e.error,
+          message: '上传长时间没有进展（${uploadStallTimeout.inSeconds} 秒）',
+        );
+      }
+      rethrow;
+    } finally {
+      watchdog?.cancel();
+    }
   }
 
   /// 往年同月同日的动态。
@@ -120,7 +171,8 @@ class PostApi {
       '/api/posts/media',
       data: form,
       options: Options(
-        sendTimeout: const Duration(minutes: 30),
+        // 编辑时也可能追加一段长视频：和发布一样给足发送时间。
+        sendTimeout: const Duration(hours: 2),
         receiveTimeout: const Duration(minutes: 30),
       ),
       cancelToken: cancelToken,

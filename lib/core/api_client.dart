@@ -149,6 +149,9 @@ class ApiClient {
           break;
       }
       final status = error.response?.statusCode;
+      // nginx 的 413 是 HTML 页面（没有 detail）：说清楚是「文件太大」，
+      // 而不是让用户看到一句没头没脑的 HTTP 413 / 网络断开。
+      if (status == 413) return '文件太大，服务器拒绝接收这次上传';
       if (status != null) return '请求失败（HTTP $status）';
       return error.message ?? '网络请求失败';
     }

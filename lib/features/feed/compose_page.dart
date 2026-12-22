@@ -438,12 +438,18 @@ class _ComposePageState extends State<ComposePage> {
       final files = _medias
           .map((media) => XFile(media.path, name: media.filename))
           .toList(growable: false);
+      int? lastPercent;
       await PostApi.create(
         content: _textCtrl.text.trim(),
         files: files,
         onSendProgress: (sent, total) {
           if (!mounted) return;
           final progress = total > 0 ? sent / total : null;
+          // 大视频的进度回调非常密：只在百分比变化时 setState，别把整个发布页
+          // 每个网络分片都重建一遍。
+          final percent = progress == null ? null : (progress * 100).floor();
+          if (percent != null && percent == lastPercent) return;
+          lastPercent = percent;
           setState(() {
             _uploadProgress = progress;
             _processingUpload = progress != null && progress >= 0.999;

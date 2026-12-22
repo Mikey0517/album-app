@@ -188,7 +188,9 @@ class AlbumApi {
           data: form,
           options: Options(
             extra: const {'noRetry': true},
-            sendTimeout: const Duration(minutes: 30),
+            // 相册里也可能放 27 分钟的长视频（约 1.6GB）：发送给足 2 小时；
+            // 卡死由上面的 stall watchdog（45 秒无进展）兜底，不会真等这么久。
+            sendTimeout: const Duration(hours: 2),
             receiveTimeout: const Duration(minutes: 30),
           ),
           cancelToken: attemptToken,
