@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:album_app/api/post_api.dart';
 import 'package:album_app/core/api_client.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 
 /// 只记录请求参数、返回 `{"id":1}` 的替身。
 class _CaptureAdapter implements HttpClientAdapter {
@@ -132,5 +134,53 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('上传发完后服务端处理超过看门狗时限，也不能误判超时（真实本地服务器）', () async {
+    // 本地服务器读完请求体后故意等 2 秒再响应：模拟 1.6GB 视频在服务端
+    // hash/落盘/ffprobe 的「服务器处理中」阶段，比 500ms 的看门狗时限长。
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      await req.drain<void>();
+      await Future<void>.delayed(const Duration(seconds: 2));
+      req.response.headers.contentType = ContentType.json;
+      req.response.write('{"id": 1}');
+      await req.response.close();
+    });
+
+    final dio = ApiClient.dio;
+    final originalAdapter = dio.httpClientAdapter;
+    final options = dio.options;
+    final oldBase = options.baseUrl;
+    final connect = options.connectTimeout;
+    final receive = options.receiveTimeout;
+    final send = options.sendTimeout;
+    final oldStall = PostApi.uploadStallTimeout;
+    options
+      ..baseUrl = 'http://127.0.0.1:${server.port}'
+      ..connectTimeout = null
+      ..receiveTimeout = null
+      ..sendTimeout = null;
+    PostApi.uploadStallTimeout = const Duration(milliseconds: 500);
+    final dir = Directory.systemTemp.createTempSync('post_server_wait_');
+    final file = File('${dir.path}/v.bin')
+      ..writeAsBytesSync(List.filled(200000, 3));
+    addTearDown(() async {
+      dio.httpClientAdapter = originalAdapter;
+      PostApi.uploadStallTimeout = oldStall;
+      options
+        ..baseUrl = oldBase
+        ..connectTimeout = connect
+        ..receiveTimeout = receive
+        ..sendTimeout = send;
+      await server.close(force: true);
+      dir.deleteSync(recursive: true);
+    });
+
+    final id = await PostApi.create(
+      content: 'x',
+      files: [XFile(file.path, name: 'v.bin')],
+    );
+    expect(id, 1);
   });
 }

@@ -70,7 +70,14 @@ class PostApi {
     final cancelToken = CancelToken();
     Timer? watchdog;
     var stalled = false;
+    var sendDone = false;
+    void disarmWatchdog() {
+      sendDone = true;
+      watchdog?.cancel();
+    }
+
     void armWatchdog() {
+      if (sendDone) return;
       watchdog?.cancel();
       watchdog = Timer(uploadStallTimeout, () {
         stalled = true;
@@ -78,23 +85,49 @@ class PostApi {
       });
     }
 
+    // 自己包一层 FormData 的流：请求体完全交给 HTTP 客户端时（handleDone）立即
+    // 解除「无进展」看门狗。不能只依赖 onSendProgress 的最后一个回调恰好满足
+    // sent == total —— 一旦没取消掉，看门狗会在服务端 hash/落盘/ffprobe 的
+    // 几十秒到几分钟里把连接掐断（服务端日志就是响应时 Connection reset by peer）。
+    late final Stream<Uint8List> body;
+    final formBytes = form.finalize();
+    body = formBytes.transform(
+      StreamTransformer<Uint8List, Uint8List>.fromHandlers(
+        handleData: (chunk, sink) => sink.add(chunk),
+        handleDone: (sink) {
+          disarmWatchdog();
+          sink.close();
+        },
+        handleError: (error, stackTrace, sink) {
+          disarmWatchdog();
+          sink.addError(error, stackTrace);
+          sink.close();
+        },
+      ),
+    );
+
     armWatchdog();
     try {
       final response = await _dio.post<dynamic>(
         '/api/posts',
-        data: form,
+        data: body,
         // 朋友圈可以带 27 分钟的长视频（约 1.6GB）：默认的 5 分钟发送超时会在
         // 上传还没结束就把请求掐断。发送/处理都给足时间（其它接口仍用 5 分钟）。
         options: Options(
           sendTimeout: const Duration(hours: 2),
           receiveTimeout: const Duration(minutes: 30),
+          headers: {
+            Headers.contentLengthHeader: form.length,
+            Headers.contentTypeHeader:
+                'multipart/form-data; boundary=${form.boundary}',
+          },
         ),
         cancelToken: cancelToken,
         onSendProgress: (sent, total) {
-          if (total > 0 && sent >= total) {
-            // 字节发完，进入服务端处理（hash/落盘/ffprobe）：不再按发送进度判死，
-            // 由 receiveTimeout 兜底。
-            watchdog?.cancel();
+          // 进度到 99.9% 也认为发送结束（最后几字节的尾边界不一定再触发一次
+          // 恰好 equal 的回调）：服务端处理阶段只由 receiveTimeout 兜底。
+          if (total > 0 && sent >= total * 0.999) {
+            disarmWatchdog();
           } else {
             armWatchdog();
           }
