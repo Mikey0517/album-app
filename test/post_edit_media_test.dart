@@ -94,7 +94,8 @@ Post _post({
   );
 }
 
-ResponseBody _jsonBody(Object body, {int status = 200}) => ResponseBody.fromString(
+ResponseBody _jsonBody(Object body, {int status = 200}) =>
+    ResponseBody.fromString(
       jsonEncode(body),
       status,
       headers: {
@@ -277,7 +278,8 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '保存'));
     await tester.pumpAndSettle();
 
-    final puts = fake.requests.where((request) => request.method == 'PUT').toList();
+    final puts =
+        fake.requests.where((request) => request.method == 'PUT').toList();
     expect(puts, hasLength(1));
     expect(puts.single.path, '/api/posts/7');
     expect(puts.single.data, {
@@ -409,7 +411,9 @@ void main() {
     await tester.tap(find.text('放弃'));
     await tester.pumpAndSettle();
 
-    expect(fake.requests.where((request) => request.path.contains('/api/posts/media')),
+    expect(
+        fake.requests
+            .where((request) => request.path.contains('/api/posts/media')),
         isEmpty,
         reason: '只有点保存才上传，取消不会留下孤儿文件');
     expect(find.byType(ComposePage), findsNothing);
@@ -506,12 +510,48 @@ void main() {
       [102],
     );
     // 发布时间没变成「现在」，列表也没有整页重拉（否则可能跳到顶部）。
-    expect(find.text(postedLabel), findsOneWidget,
-        reason: '发布时间还是发布那天，不是现在');
-    expect(fake.requests.where((request) => request.method == 'GET'), hasLength(1));
+    expect(find.text(postedLabel), findsOneWidget, reason: '发布时间还是发布那天，不是现在');
+    expect(fake.requests.where((request) => request.method == 'GET'),
+        hasLength(1));
     expect(
       tester.getTopLeft(find.text('旧的正文')).dy,
       lessThan(tester.getTopLeft(find.text('第二条正文')).dy),
+    );
+  });
+
+  testWidgets('编辑页视频缩略图只有一个时长角标（AlbumThumb 不再叠一层）', (tester) async {
+    sizePhone(tester);
+    final video = Media(
+      id: 301,
+      type: 'video',
+      thumbUrl: null,
+      url: '/files/v.mp4',
+      width: 1920,
+      height: 1080,
+      durationMs: 1636971,
+      takenAt: DateTime(2026, 1, 1, 10),
+      createdAt: DateTime(2026, 1, 1, 10),
+      postId: 7,
+      thumbFailed: true,
+    );
+    final post = Post(
+      id: 7,
+      authorId: 1,
+      authorNickname: '我',
+      content: '27 分钟的视频',
+      postedAt: DateTime(2026, 1, 1, 10),
+      medias: [video],
+    );
+
+    await tester.pumpWidget(_host(ComposePage(editPost: post)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('27:17'), findsOneWidget, reason: '一个视频格子只应有一个时长');
+    final thumbs = tester.widgetList<AlbumThumb>(find.byType(AlbumThumb));
+    expect(
+      thumbs.every((thumb) => !thumb.showVideoBadge),
+      isTrue,
+      reason: '编辑格的时长由自己的 _MediaBadge 画，AlbumThumb 不能再画一个',
     );
   });
 }

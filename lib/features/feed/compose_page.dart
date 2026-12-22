@@ -1011,6 +1011,9 @@ class _ExistingMediaTile extends StatelessWidget {
           media: media,
           radius: AppRadius.sm,
           cacheWidth: cacheWidth,
+          // 时长角标由下面这一层的 _MediaBadge 画（与本地新选媒体一致）：
+          // AlbumThumb 自己也会画一个左下角角标，两者重合就是「重影的时长」。
+          showVideoBadge: false,
         ),
         if (media.isVideo)
           Positioned(
@@ -1066,7 +1069,13 @@ class _DragExistingFeedback extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              AlbumThumb(media: media, radius: AppRadius.sm, cacheWidth: 240),
+              AlbumThumb(
+                media: media,
+                radius: AppRadius.sm,
+                cacheWidth: 240,
+                // 浮层左下角要显示「拖动排序」，不要再叠 AlbumThumb 的时长角标。
+                showVideoBadge: false,
+              ),
               const Positioned(
                 left: 4,
                 bottom: 4,
